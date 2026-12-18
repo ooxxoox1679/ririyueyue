@@ -95,6 +95,22 @@ td.tm{white-space:nowrap;width:1%;font-variant-numeric:tabular-nums}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.sp{animation-duration:2.5s}}
 
+/* lock */
+.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.top .nb{margin-top:26px;white-space:nowrap}
+.lk{position:fixed;inset:0;z-index:100;background:var(--bg2);display:none;align-items:center;justify-content:center;padding:16px}
+.lk.on{display:flex}
+.lc{background:#fff;border:1px solid var(--bd);border-radius:12px;box-shadow:0 8px 30px rgba(15,15,15,.08);padding:28px 24px;width:100%;max-width:360px;text-align:center}
+.lc h2{margin:0 0 18px;font-size:22px}
+.lc p{margin:0 0 18px;color:var(--tx2);font-size:14px}
+.lc .inp{width:100%;text-align:center;padding:9px 10px;font-size:16px}
+.lb{width:100%;margin-top:12px;padding:9px;border:0;border-radius:var(--r);background:var(--tx);color:#fff;font-weight:600}
+.lb:disabled{opacity:.6;cursor:default}
+.le{color:#d44c47;font-size:13px;min-height:20px;margin-top:10px}
+.sm{width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:-3px;margin:0 6px 0 0}
+.ms{position:relative}
+.ldt{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#999;font-size:14px}
+
 /* modal */
 .md{position:fixed;inset:0;z-index:50;background:rgba(15,15,15,.7);display:none;align-items:center;justify-content:center;padding:14px}
 .md.on{display:flex}
@@ -125,8 +141,8 @@ td.tm{white-space:nowrap;width:1%;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
-<div class="wrap">
- <h1>日日月月</h1>
+<div class="wrap" id="app" hidden>
+ <div class="top"><h1>日日月月</h1><button class="nb" id="lockBtn">🔒 鎖定</button></div>
  <p class="sub">圖庫、日曆、行程表三種視圖，資料自動同步。</p>
 
  <section id="hero" hidden>
@@ -153,6 +169,15 @@ td.tm{white-space:nowrap;width:1%;font-variant-numeric:tabular-nums}
  </div>
 
  <main id="main"><div class="st"><div class="sp"></div>資料載入中…</div></main>
+</div>
+
+<div class="lk on" id="lk">
+ <form class="lc" id="lf" autocomplete="off">
+  <h2>日日月月</h2>
+  <input class="inp" id="lp" type="password" autocomplete="off" aria-label="密碼">
+  <button class="lb" id="lbtn" type="submit">解鎖</button>
+  <div class="le" id="le" role="alert"></div>
+ </form>
 </div>
 
 <div class="md" id="md" role="dialog" aria-modal="true">
@@ -210,9 +235,59 @@ function group(arr){
 }
 
 /* ---------- load ---------- */
-function load(){
- $('#main').innerHTML='<div class="st"><div class="sp"></div>資料載入中…</div>';
- fetch(API).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
+var pw='',authed=false,epoch=0,cache={},urls=[],io=null;
+var AUTH_ORIGINS=[]; /* mediaUrl 已自帶驗證參數，圖片與影片直接用 src 載入；若日後需改用標頭驗證，把網域加進來 */
+function AuthErr(){}
+function hdr(){return {'X-Auth-Pass':pw}}
+function needAuth(u){try{return AUTH_ORIGINS.indexOf(new URL(u,location.href).origin)>=0}catch(e){return false}}
+function showErr(m){$('#le').textContent=m||''}
+function setBusy(b){$('#lbtn').disabled=b;$('#lp').disabled=b;$('#lbtn').innerHTML=b?'<span class="sp sm"></span>驗證中…':'解鎖'}
+function lock(msg){
+ epoch++;pw='';authed=false;
+ if(io){io.disconnect();io=null}
+ urls.forEach(function(u){URL.revokeObjectURL(u)});urls=[];cache={};
+ posts=[];byId={};cats=[];
+ closeModal();
+ $('#main').innerHTML='';$('#htrack').innerHTML='';$('#hero').hidden=true;$('#fq').value='';
+ $('#app').hidden=true;
+ var lp=$('#lp');lp.value='';setBusy(false);showErr(msg||'');
+ $('#lk').classList.add('on');lp.focus();
+}
+function getBlob(u){
+ if(cache[u])return cache[u];
+ var ep=epoch;
+ return cache[u]=fetch(u,{headers:hdr(),cache:'no-store',referrerPolicy:'no-referrer'}).then(function(r){
+  if(r.status===401){if(authed)lock('密碼錯誤，請重新輸入');return null}
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return r.blob();
+ }).then(function(b){
+  if(!b||ep!==epoch)return null;
+  var o=URL.createObjectURL(b);urls.push(o);return o;
+ }).catch(function(){delete cache[u];return null});
+}
+function loadMedia(el){
+ var u=el.getAttribute('data-src');if(!u)return;
+ el.removeAttribute('data-src');
+ function done(){var l=el.parentNode&&el.parentNode.querySelector('.ldt');if(l)l.remove()}
+ if(!needAuth(u)){el.src=u;done();return}
+ getBlob(u).then(function(b){if(b)el.src=b;else el.alt='載入失敗';done()});
+}
+function hydrate(root,now){
+ var els=root.querySelectorAll('[data-src]');
+ if(!now&&'IntersectionObserver' in window){
+  if(!io)io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){io.unobserve(en.target);loadMedia(en.target)}})},{rootMargin:'300px'});
+  Array.prototype.forEach.call(els,function(el){io.observe(el)});
+ }else Array.prototype.forEach.call(els,loadMedia);
+}
+function login(){
+ var ep=epoch;
+ fetch(API,{headers:hdr(),cache:'no-store',referrerPolicy:'no-referrer'}).then(function(r){
+  if(r.status===401)throw new AuthErr();
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return r.json();
+ }).then(function(j){
+  if(ep!==epoch)return;
+  if(j&&!Array.isArray(j)&&j.error){if(/unauthor/i.test(j.error))throw new AuthErr();throw new Error(j.error)}
   var arr=Array.isArray(j)?j:(j.data||j.items||j.results||[]);
   posts=group(arr);
   byId={};posts.forEach(function(p){byId[p.gid]=p});
@@ -223,10 +298,19 @@ function load(){
   var now=new Date();
   cy=latest&&latest.y?latest.y:now.getFullYear();
   cm=latest&&latest.m?latest.m:now.getMonth()+1;
-  initFilters();renderHero();render();
+  initFilters();
+  authed=true;
+  $('#lk').classList.remove('on');$('#app').hidden=false;setBusy(false);
+  renderHero();render();
  }).catch(function(e){
-  $('#main').innerHTML='<div class="st">資料載入失敗（'+esc(e.message)+'）<br><br><button class="nb" id="retry">重新載入</button></div>';
-  $('#retry').onclick=load;
+  if(ep!==epoch)return;
+  pw='';setBusy(false);posts=[];byId={};
+  var msg;
+  if(e instanceof AuthErr)msg='密碼錯誤，請重新輸入';
+  else if(e&&e.name==='TypeError')msg='無法連線，請確認網路，以及 Worker 已允許 X-Auth-Pass 標頭（CORS）';
+  else msg='載入失敗（'+(e&&e.message)+'），請稍後再試';
+  showErr(msg);
+  $('#lp').focus();
  });
 }
 
@@ -251,7 +335,8 @@ function filt(ignoreDate){
 function thumbHtml(p){
  var t=p.thumb;
  if(!t)return '<div class="ph">無圖片</div>';
- if(t.type==='photo')return '<img src="'+esc(t.url)+'" loading="lazy" alt="">';
+ if(t.type==='photo')return '<img data-src="'+esc(t.url)+'" alt="">';
+ if(needAuth(t.url))return '<div class="ph">影片</div><span class="play">▶</span>';
  return '<video src="'+esc(t.url)+'#t=0.1" preload="metadata" muted playsinline></video><span class="play">▶</span>';
 }
 function renderHero(){
@@ -263,8 +348,9 @@ function renderHero(){
  sec.hidden=false;
  $('#htrack').innerHTML=list.map(function(p){
   var ph=p.media.filter(function(x){return x.type==='photo'})[0];
-  return '<button class="hs" data-g="'+esc(p.gid)+'"><img src="'+esc(ph.url)+'" alt=""><span class="cap">'+esc(p.text||p.cat)+'<small>'+esc(fmtDate(p)+' '+p.time+'　'+p.who)+'</small></span></button>';
+  return '<button class="hs" data-g="'+esc(p.gid)+'"><img data-src="'+esc(ph.url)+'" alt=""><span class="cap">'+esc(p.text||p.cat)+'<small>'+esc(fmtDate(p)+' '+p.time+'　'+p.who)+'</small></span></button>';
  }).join('');
+ hydrate($('#htrack'));
  var tr=$('#htrack');
  function upd(){var i=Math.round(tr.scrollLeft/tr.clientWidth);$('#hc').textContent=(i+1)+' / '+list.length}
  tr.onscroll=upd;upd();
@@ -282,6 +368,7 @@ function render(){
  if(view==='gallery')el.innerHTML=gallery();
  else if(view==='calendar')el.innerHTML=calendar();
  else el.innerHTML=table();
+ hydrate(el);
  if(view==='calendar')bindCal();
  if(view==='table')bindCats();
 }
@@ -289,85 +376,4 @@ function setCount(n){$('#cnt').textContent='共 '+n+' 則'}
 function empty(){return '<div class="st">沒有符合條件的資料</div>'}
 
 function gallery(){
- var l=filt().sort(function(a,b){return b.sort-a.sort});
- setCount(l.length);
- if(!l.length)return empty();
- return '<div class="grid">'+l.map(function(p){
-  var b=p.media.length>1?'<span class="bdg">1/'+p.media.length+'</span>':'';
-  return '<button class="card" data-g="'+esc(p.gid)+'"><div class="cv">'+thumbHtml(p)+b+'</div><div class="cb"><div class="ct">'+esc(p.text||'（無文字）')+'</div><div class="tags"><span class="dt">'+esc(fmtDate(p)+' '+p.time)+'</span>'+tag(p.who)+(p.platform?tag(p.platform):'')+tag(p.cat,true)+'</div></div></button>';
- }).join('')+'</div>';
-}
-
-function calendar(){
- var l=filt(true).filter(function(p){return p.y===cy&&p.m===cm});
- setCount(l.length);
- var first=new Date(cy,cm-1,1).getDay(),dim=new Date(cy,cm,0).getDate();
- var now=new Date(),isNow=now.getFullYear()===cy&&now.getMonth()+1===cm;
- var h='<div class="cn"><button class="nb" id="cp" aria-label="上個月">‹</button><h2>'+cy+'年'+cm+'月</h2><button class="nb" id="cx" aria-label="下個月">›</button><button class="nb" id="ct">今天</button></div><div class="cal">';
- WD.forEach(function(w){h+='<div class="wd">'+w+'</div>'});
- for(var i=0;i<first;i++)h+='<div class="day out"></div>';
- for(var d=1;d<=dim;d++){
-  var items=l.filter(function(p){return p.d===d}).sort(function(a,b){return a.tkey-b.tkey});
-  h+='<div class="day'+(isNow&&now.getDate()===d?' today':'')+'"><span class="dn">'+d+'</span>'+items.map(function(p){
-   var c=col(p.cat);
-   return '<button class="chip" data-g="'+esc(p.gid)+'" style="background:'+c[0]+';color:'+c[1]+'" title="'+esc(p.who+'｜'+p.text)+'">'+esc((p.time?p.time+' ':'')+(p.text||p.who))+'</button>';
-  }).join('')+'</div>';
- }
- var rest=(7-(first+dim)%7)%7;
- for(i=0;i<rest;i++)h+='<div class="day out"></div>';
- return h+'</div>';
-}
-function bindCal(){
- function go(dm){cm+=dm;if(cm<1){cm=12;cy--}if(cm>12){cm=1;cy++}syncSel();render()}
- $('#cp').onclick=function(){go(-1)};
- $('#cx').onclick=function(){go(1)};
- $('#ct').onclick=function(){var n=new Date();cy=n.getFullYear();cm=n.getMonth()+1;syncSel();render()};
-}
-function syncSel(){
- var ys=$('#fy');
- if(!ys.querySelector('option[value="'+cy+'"]')){var o=document.createElement('option');o.value=cy;o.textContent=cy+'年';ys.appendChild(o)}
- ys.value=cy;$('#fm').value=cm;
-}
-
-function table(){
- var l=filt().filter(function(p){return checked.indexOf(p.cat)>=0});
- setCount(l.length);
- var h='<div class="cats"><span>顯示類別</span>'+cats.map(function(c){
-  var on=checked.indexOf(c)>=0,k=col(c);
-  return '<button class="cat'+(on?' on':'')+'" data-c="'+esc(c)+'"'+(on?' style="background:'+k[0]+';color:'+k[1]+'"':'')+'>'+(on?'✓ ':'')+esc(c)+'</button>';
- }).join('')+'</div>';
- if(!l.length)return h+empty();
- var days={},keys=[];
- l.forEach(function(p){if(!days[p.key]){days[p.key]=[];keys.push(p.key)}days[p.key].push(p)});
- keys.sort(function(a,b){return a-b});
- h+='<div class="tw"><table><thead><tr><th>日期</th><th>時間</th><th>人物</th><th>品牌/平台</th><th>物料</th></tr></thead><tbody>';
- keys.forEach(function(k){
-  var arr=days[k].sort(function(a,b){return a.tkey-b.tkey});
-  var sp=arr.map(function(){return 0});
-  for(var i=0;i<arr.length;){var j=i;while(j+1<arr.length&&arr[j+1].who===arr[i].who)j++;sp[i]=j-i+1;i=j+1}
-  arr.forEach(function(p,i){
-   h+='<tr'+(i===0?' class="f"':'')+'>';
-   if(i===0){
-    var wd=p.y?'週'+WD[new Date(p.y,p.m-1,p.d).getDay()]:'';
-    h+='<td class="d" rowspan="'+arr.length+'">'+(p.y?p.y+'/'+pad(p.m)+'/'+pad(p.d):'未知')+'<small>'+wd+'</small></td>';
-   }
-   h+='<td class="tm">'+esc(p.time)+'</td>';
-   if(sp[i])h+='<td rowspan="'+sp[i]+'">'+tag(p.who)+'</td>';
-   h+='<td>'+esc(p.platform)+'</td><td><button class="mat" data-g="'+esc(p.gid)+'">'+esc(p.text||'（無文字）')+'</button></td></tr>';
-  });
- });
- return h+'</tbody></table></div>';
-}
-function bindCats(){
- Array.prototype.forEach.call(document.querySelectorAll('.cat'),function(b){
-  b.onclick=function(){
-   var c=b.getAttribute('data-c'),i=checked.indexOf(c);
-   if(i>=0)checked.splice(i,1);else checked.push(c);
-   store('fanDb.cats',JSON.stringify(checked));
-   render();
-  };
- });
-}
-
-/* ---------- modal ---------- */
-function openModal(gid){
+ var l=filt().sort(function(a,b){return b.
