@@ -376,4 +376,151 @@ function setCount(n){$('#cnt').textContent='共 '+n+' 則'}
 function empty(){return '<div class="st">沒有符合條件的資料</div>'}
 
 function gallery(){
- var l=filt().sort(function(a,b){return b.
+ var l=filt().sort(function(a,b){return b.sort-a.sort});
+ setCount(l.length);
+ if(!l.length)return empty();
+ return '<div class="grid">'+l.map(function(p){
+  var b=p.media.length>1?'<span class="bdg">1/'+p.media.length+'</span>':'';
+  return '<button class="card" data-g="'+esc(p.gid)+'"><div class="cv">'+thumbHtml(p)+b+'</div><div class="cb"><div class="ct">'+esc(p.text||'（無文字）')+'</div><div class="tags"><span class="dt">'+esc(fmtDate(p)+' '+p.time)+'</span>'+tag(p.who)+(p.platform?tag(p.platform):'')+tag(p.cat,true)+'</div></div></button>';
+ }).join('')+'</div>';
+}
+
+function calendar(){
+ var l=filt(true).filter(function(p){return p.y===cy&&p.m===cm});
+ setCount(l.length);
+ var first=new Date(cy,cm-1,1).getDay(),dim=new Date(cy,cm,0).getDate();
+ var now=new Date(),isNow=now.getFullYear()===cy&&now.getMonth()+1===cm;
+ var h='<div class="cn"><button class="nb" id="cp" aria-label="上個月">‹</button><h2>'+cy+'年'+cm+'月</h2><button class="nb" id="cx" aria-label="下個月">›</button><button class="nb" id="ct">今天</button></div><div class="cal">';
+ WD.forEach(function(w){h+='<div class="wd">'+w+'</div>'});
+ for(var i=0;i<first;i++)h+='<div class="day out"></div>';
+ for(var d=1;d<=dim;d++){
+  var items=l.filter(function(p){return p.d===d}).sort(function(a,b){return a.tkey-b.tkey});
+  h+='<div class="day'+(isNow&&now.getDate()===d?' today':'')+'"><span class="dn">'+d+'</span>'+items.map(function(p){
+   var c=col(p.cat);
+   return '<button class="chip" data-g="'+esc(p.gid)+'" style="background:'+c[0]+';color:'+c[1]+'" title="'+esc(p.who+'｜'+p.text)+'">'+esc((p.time?p.time+' ':'')+(p.text||p.who))+'</button>';
+  }).join('')+'</div>';
+ }
+ var rest=(7-(first+dim)%7)%7;
+ for(i=0;i<rest;i++)h+='<div class="day out"></div>';
+ return h+'</div>';
+}
+function bindCal(){
+ function go(dm){cm+=dm;if(cm<1){cm=12;cy--}if(cm>12){cm=1;cy++}syncSel();render()}
+ $('#cp').onclick=function(){go(-1)};
+ $('#cx').onclick=function(){go(1)};
+ $('#ct').onclick=function(){var n=new Date();cy=n.getFullYear();cm=n.getMonth()+1;syncSel();render()};
+}
+function syncSel(){
+ var ys=$('#fy');
+ if(!ys.querySelector('option[value="'+cy+'"]')){var o=document.createElement('option');o.value=cy;o.textContent=cy+'年';ys.appendChild(o)}
+ ys.value=cy;$('#fm').value=cm;
+}
+
+function table(){
+ var l=filt().filter(function(p){return checked.indexOf(p.cat)>=0});
+ setCount(l.length);
+ var h='<div class="cats"><span>顯示類別</span>'+cats.map(function(c){
+  var on=checked.indexOf(c)>=0,k=col(c);
+  return '<button class="cat'+(on?' on':'')+'" data-c="'+esc(c)+'"'+(on?' style="background:'+k[0]+';color:'+k[1]+'"':'')+'>'+(on?'✓ ':'')+esc(c)+'</button>';
+ }).join('')+'</div>';
+ if(!l.length)return h+empty();
+ var days={},keys=[];
+ l.forEach(function(p){if(!days[p.key]){days[p.key]=[];keys.push(p.key)}days[p.key].push(p)});
+ keys.sort(function(a,b){return a-b});
+ h+='<div class="tw"><table><thead><tr><th>日期</th><th>時間</th><th>人物</th><th>品牌/平台</th><th>物料</th></tr></thead><tbody>';
+ keys.forEach(function(k){
+  var arr=days[k].sort(function(a,b){return a.tkey-b.tkey});
+  var sp=arr.map(function(){return 0});
+  for(var i=0;i<arr.length;){var j=i;while(j+1<arr.length&&arr[j+1].who===arr[i].who)j++;sp[i]=j-i+1;i=j+1}
+  arr.forEach(function(p,i){
+   h+='<tr'+(i===0?' class="f"':'')+'>';
+   if(i===0){
+    var wd=p.y?'週'+WD[new Date(p.y,p.m-1,p.d).getDay()]:'';
+    h+='<td class="d" rowspan="'+arr.length+'">'+(p.y?p.y+'/'+pad(p.m)+'/'+pad(p.d):'未知')+'<small>'+wd+'</small></td>';
+   }
+   h+='<td class="tm">'+esc(p.time)+'</td>';
+   if(sp[i])h+='<td rowspan="'+sp[i]+'">'+tag(p.who)+'</td>';
+   h+='<td>'+esc(p.platform)+'</td><td><button class="mat" data-g="'+esc(p.gid)+'">'+esc(p.text||'（無文字）')+'</button></td></tr>';
+  });
+ });
+ return h+'</tbody></table></div>';
+}
+function bindCats(){
+ Array.prototype.forEach.call(document.querySelectorAll('.cat'),function(b){
+  b.onclick=function(){
+   var c=b.getAttribute('data-c'),i=checked.indexOf(c);
+   if(i>=0)checked.splice(i,1);else checked.push(c);
+   store('fanDb.cats',JSON.stringify(checked));
+   render();
+  };
+ });
+}
+
+/* ---------- modal ---------- */
+function openModal(gid){
+ var p=byId[gid];if(!p)return;
+ var n=p.media.length,slides='';
+ if(!n)slides='<div class="ms"><span style="color:#999">此貼文沒有圖片或影片</span></div>';
+ p.media.forEach(function(m){
+  slides+='<div class="ms"><span class="ldt">載入中…</span>'+(m.type==='video'?'<video data-src="'+esc(m.url)+'" controls playsinline preload="metadata"></video>':'<img data-src="'+esc(m.url)+'" alt="">')+'</div>';
+ });
+ $('#mb').innerHTML='<div class="mw"><div class="mt" id="mt">'+slides+'</div>'+(n>1?'<span class="mc" id="mcn">1 / '+n+'</span><button class="mn l" id="mpv" aria-label="上一張">‹</button><button class="mn r" id="mnx" aria-label="下一張">›</button>':'')+'</div>'+
+  '<div class="mi"><h3>'+esc(p.text||'（無文字）')+'</h3><div class="tags"><span class="dt">'+esc((p.y?p.y+'年':'')+fmtDate(p)+' '+p.time)+'</span>'+tag(p.who)+(p.platform?tag(p.platform):'')+tag(p.cat,true)+'</div></div>';
+ var t=$('#mt');
+ if(n>1){
+  t.onscroll=function(){$('#mcn').textContent=(Math.round(t.scrollLeft/t.clientWidth)+1)+' / '+n};
+  $('#mpv').onclick=function(){t.scrollBy({left:-t.clientWidth,behavior:'smooth'})};
+  $('#mnx').onclick=function(){t.scrollBy({left:t.clientWidth,behavior:'smooth'})};
+ }
+ $('#md').classList.add('on');
+ document.body.style.overflow='hidden';
+ hydrate($('#mb'));
+}
+function closeModal(){
+ $('#md').classList.remove('on');
+ $('#mb').innerHTML='';
+ document.body.style.overflow='';
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click',function(e){
+ var g=e.target.closest('[data-g]');
+ if(g){openModal(g.getAttribute('data-g'))}
+});
+$('#mx').onclick=closeModal;
+$('#md').addEventListener('click',function(e){if(e.target===this)closeModal()});
+document.addEventListener('keydown',function(e){
+ if(!$('#md').classList.contains('on'))return;
+ if(e.key==='Escape')closeModal();
+ var t=$('#mt');
+ if(t&&e.key==='ArrowRight')t.scrollBy({left:t.clientWidth,behavior:'smooth'});
+ if(t&&e.key==='ArrowLeft')t.scrollBy({left:-t.clientWidth,behavior:'smooth'});
+});
+Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){
+ b.onclick=function(){
+  view=b.getAttribute('data-v');
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(x){x.classList.toggle('on',x===b)});
+  if(view==='calendar'){
+   var y=+$('#fy').value,m=+$('#fm').value;
+   if(y)cy=y;if(m)cm=m;syncSel();
+  }
+  render();
+ };
+});
+$('#fy').onchange=function(){if(+this.value)cy=+this.value;render()};
+$('#fm').onchange=function(){if(+this.value)cm=+this.value;render()};
+$('#fq').oninput=render;
+$('#tipBtn').onclick=function(){$('#tip').classList.toggle('on')};
+$('#lockBtn').onclick=function(){lock('')};
+$('#lf').addEventListener('submit',function(e){
+ e.preventDefault();
+ var v=$('#lp').value;
+ if(!v){showErr('請輸入密碼');return}
+ if(/[^\x20-\x7e]/.test(v)){showErr('密碼含有無法透過標頭傳送的字元（僅限英數字與一般符號）');return}
+ pw=v;$('#lp').value='';showErr('');setBusy(true);login();
+});
+$('#lp').focus();
+})();
+</script>
+</body>
+</html>
